@@ -6,6 +6,9 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD || 'webmon_pwd',
   database: process.env.DB_NAME || 'webmon'
 });
+// Une connexion inactive coupée (redémarrage de PostgreSQL...)
+// ne doit pas faire planter le backend : le pool en rouvrira une.
+pool.on('error', err => console.error('PostgreSQL idle client error', err.message));
 async function initDb() {
   // Retry until Postgres is ready
   for (let i = 0; i < 20; i++) {
@@ -30,4 +33,4 @@ const getTasks    = async () => (await pool.query('SELECT * FROM tasks ORDER BY 
 const createTask  = async (title) => (await pool.query('INSERT INTO tasks(title) VALUES($1) RETURNING *', [title])).rows[0];
 const updateTask  = async (id, done) => (await pool.query('UPDATE tasks SET done=$1 WHERE id=$2 RETURNING *', [done, id])).rows[0];
 const deleteTask  = async (id) => (await pool.query('DELETE FROM tasks WHERE id=$1 RETURNING *', [id])).rows[0];
-module.exports = { initDb, getTasks, createTask, updateTask, deleteTask };
+module.exports = { pool, initDb, getTasks, createTask, updateTask, deleteTask };

@@ -60,6 +60,7 @@ health:
 	@echo "🔍 Test des endpoints..."
 	@echo -n "  Frontend         : " && (curl -fsS -o /dev/null http://localhost && echo "OK") || echo "FAIL"
 	@echo -n "  Backend API      : " && (curl -fsS -o /dev/null http://localhost/api/tasks && echo "OK") || echo "FAIL"
+	@echo -n "  Dashboard API    : " && (curl -fsS -o /dev/null http://localhost/api/dashboard && echo "OK") || echo "FAIL"
 	@echo -n "  Grafana          : " && (curl -fsS -o /dev/null http://localhost:3000/api/health && echo "OK") || echo "FAIL"
 	@echo -n "  Prometheus       : " && (curl -fsS -o /dev/null http://localhost:9090/-/healthy && echo "OK") || echo "FAIL"
 	@echo -n "  Loki             : " && (curl -fsS -o /dev/null http://localhost:3100/ready && echo "OK") || echo "FAIL"

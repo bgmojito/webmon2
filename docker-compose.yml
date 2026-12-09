@@ -67,8 +67,12 @@ services:
 
     # Le backend peut lire les informations découvertes
     # par webmon-monitor, mais ne peut pas les modifier.
+    #
+    # La politique de récupération est lue par le dashboard
+    # (mode par défaut, conteneurs en maintenance).
     volumes:
       - ./runtime:/runtime:ro
+      - ./config/recovery-policies.json:/config/recovery-policies.json:ro
 
     depends_on:
       postgres:

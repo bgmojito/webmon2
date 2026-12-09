@@ -67,8 +67,12 @@ services:
 
     # Le backend peut lire les informations découvertes
     # par webmon-monitor, mais ne peut pas les modifier.
+    #
+    # La politique de récupération est lue par le dashboard
+    # (mode par défaut, conteneurs en maintenance).
     volumes:
       - ./runtime:/runtime:ro
+      - ./config/recovery-policies.json:/config/recovery-policies.json:ro
 
     depends_on:
       postgres:
@@ -465,6 +469,187 @@ services:
 
 
 
+  # ============================================================
+  #          CENTRALISATION DES LOGS : ELK (OPTIONNEL)
+  # ============================================================
+  #
+  # Filebeat -> Logstash -> Elasticsearch -> Kibana
+  #
+  # Ces services ne démarrent qu'avec le profil "elk" :
+  #
+  #   docker compose --profile elk up -d     (ou : make elk-start)
+  #
+  # Ils demandent environ 3 Go de RAM supplémentaires.
+  # Voir docs/ELK.md.
+  # ============================================================
+
+
+  # ------------------------------------------------------------
+  # Elasticsearch
+  # Stockage et indexation des logs (index webmon-logs-AAAA.MM.JJ).
+  # Non publié sur l'hôte : seuls Logstash et Kibana y accèdent.
+  # ------------------------------------------------------------
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: webmon-elasticsearch
+    profiles: ["elk"]
+
+    environment:
+      # Un seul noeud : pas de cluster à former.
+      discovery.type: single-node
+      cluster.name: webmon-elk
+
+      # Sécurité désactivée pour un usage local / démonstration.
+      # Elasticsearch n'est donc PAS exposé sur l'hôte.
+      xpack.security.enabled: "false"
+
+      # Evite le passage en lecture seule quand le disque
+      # de la VM dépasse 90 % (fréquent en démonstration).
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+    networks:
+      - webmon
+
+    restart: unless-stopped
+
+
+  # ------------------------------------------------------------
+  # Logstash
+  # Reçoit les logs de Filebeat, extrait les champs utiles
+  # (code HTTP, IP, temps de réponse, niveau, actions WebMon)
+  # puis les envoie à Elasticsearch.
+  # ------------------------------------------------------------
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.15.3
+    container_name: webmon-logstash
+    profiles: ["elk"]
+
+    environment:
+      LS_JAVA_OPTS: "-Xms256m -Xmx256m"
+      XPACK_MONITORING_ENABLED: "false"
+
+    volumes:
+      - ./elk/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./elk/logstash/templates:/usr/share/logstash/templates:ro
+
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+    networks:
+      - webmon
+
+    restart: unless-stopped
+
+
+  # ------------------------------------------------------------
+  # Filebeat
+  # Lit les logs de tous les conteneurs Docker et les envoie
+  # à Logstash (port 5044).
+  # ------------------------------------------------------------
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.15.3
+    container_name: webmon-filebeat
+    profiles: ["elk"]
+
+    # Nécessaire pour lire /var/lib/docker/containers.
+    user: root
+
+    # --strict.perms=false : le fichier de configuration monté
+    # depuis l'hôte n'appartient pas à root.
+    command: ["-e", "--strict.perms=false"]
+
+    volumes:
+      - ./elk/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+      # Mémorise la position de lecture de chaque fichier
+      # (pas de doublons après un redémarrage).
+      - filebeat-data:/usr/share/filebeat/data
+
+    depends_on:
+      - logstash
+
+    networks:
+      - webmon
+
+    restart: unless-stopped
+
+
+  # ------------------------------------------------------------
+  # Kibana
+  # Recherche et dashboards : http://<hôte>:5601
+  # ------------------------------------------------------------
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: webmon-kibana
+    profiles: ["elk"]
+
+    environment:
+      ELASTICSEARCH_HOSTS: "http://elasticsearch:9200"
+      I18N_LOCALE: fr-FR
+
+    # Pour n'ouvrir Kibana qu'en local sur la VM :
+    # KIBANA_BIND=127.0.0.1 docker compose --profile elk up -d
+    ports:
+      - "${KIBANA_BIND:-0.0.0.0}:5601:5601"
+
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs -o /dev/null http://localhost:5601/api/status"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+    networks:
+      - webmon
+
+    restart: unless-stopped
+
+
+  # ------------------------------------------------------------
+  # Kibana setup
+  # Importe automatiquement la data view et le dashboard
+  # "WebMon - Logs (ELK)" (elk/kibana/webmon-logs.ndjson),
+  # puis s'arrête.
+  # ------------------------------------------------------------
+  kibana-setup:
+    image: curlimages/curl:8.10.1
+    container_name: webmon-kibana-setup
+    profiles: ["elk"]
+
+    entrypoint: ["/bin/sh", "/setup/setup.sh"]
+
+    volumes:
+      - ./elk/kibana:/setup:ro
+
+    depends_on:
+      kibana:
+        condition: service_healthy
+
+    networks:
+      - webmon
+
+    restart: "no"
+
+
 # ============================================================
 #                        RESEAU
 # ============================================================
@@ -496,3 +681,9 @@ volumes:
 
   # Logs stockés par Loki.
   loki-data:
+
+  # Index Elasticsearch (profil elk).
+  elasticsearch-data:
+
+  # Position de lecture de Filebeat (profil elk).
+  filebeat-data:

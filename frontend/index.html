@@ -4,56 +4,193 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WebMon — Dashboard</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
   <div class="background-decor"></div>
-  
-  <main class="app-container">
-    <header class="app-header">
+
+  <!-- ======================================================
+       BARRE SUPERIEURE
+       ====================================================== -->
+  <header class="topbar">
+    <div class="topbar-inner">
       <div class="logo-area">
-        <span class="pulse-indicator"></span>
+        <span class="pulse-indicator" id="pulse"></span>
         <h1>WebMon</h1>
       </div>
-      <p class="subtitle">Gestionnaire de tâches de l'infrastructure</p>
-    </header>
 
-<section class="containers-section">
+      <nav class="tabs" aria-label="Sections">
+        <a href="#dashboard" class="tab" data-view="dashboard">Dashboard</a>
+        <a href="#taches" class="tab" data-view="tasks">Tâches</a>
+      </nav>
 
-  <div class="section-header">
-    <div>
-      <h2>Conteneurs Docker</h2>
-      <p class="section-description">
-        Conteneurs détectés automatiquement sur cette machine.
-      </p>
-    </div>
-
-    <span id="container-count">Chargement...</span>
-  </div>
-
-  <div id="containers-list">
-    <p>Chargement des conteneurs...</p>
-  </div>
-
-</section>    
-
-    <form id="form" class="task-form">
-      <div class="input-capsule">
-        <input type="text" id="title" placeholder="Ajouter une nouvelle tâche..." required autocomplete="off">
-        <button type="submit" class="btn-add" aria-label="Ajouter">+</button>
+      <div class="external-links">
+        <a data-port="3000" data-path="/d/webmon-services" target="_blank" rel="noopener">Grafana ↗</a>
+        <a data-port="9090" data-path="/" target="_blank" rel="noopener">Prometheus ↗</a>
+        <a data-port="8080" data-path="/" target="_blank" rel="noopener">cAdvisor ↗</a>
       </div>
-    </form>
-    
-    <div id="empty-state" class="empty-state hidden">
-      <p>Aucune tâche en cours. L'infrastructure est stable !</p>
     </div>
-    
-    <ul id="list" class="task-list"></ul>
+  </header>
+
+  <main class="page">
+
+    <!-- ====================================================
+         VUE DASHBOARD
+         ==================================================== -->
+    <section id="view-dashboard" class="view">
+
+      <div id="alerts" class="alerts" aria-live="polite"></div>
+
+      <div class="overview">
+        <div class="card overview-status">
+          <div class="overview-icon" id="overview-icon"></div>
+          <div>
+            <p class="eyebrow">État global</p>
+            <h2 id="overview-title">Chargement…</h2>
+            <p class="muted" id="overview-detail"></p>
+          </div>
+        </div>
+
+        <div class="card overview-hero">
+          <p class="eyebrow">Disponibilité · <span id="hero-range">dernière heure</span></p>
+          <p class="hero-figure" id="hero-availability">—</p>
+          <p class="muted small">Part du temps où les services contrôlés étaient fonctionnels</p>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="segmented" id="range-picker" role="radiogroup" aria-label="Période">
+          <button type="button" role="radio" data-range="1h">1 h</button>
+          <button type="button" role="radio" data-range="6h">6 h</button>
+          <button type="button" role="radio" data-range="24h">24 h</button>
+        </div>
+        <span class="muted small" id="refresh-info">Actualisation automatique toutes les 10 s</span>
+      </div>
+
+      <div class="kpi-row" id="kpis"></div>
+
+      <div class="grid grid-main">
+        <article class="card">
+          <header class="card-header">
+            <div>
+              <h3>Santé des services</h3>
+              <p class="muted small" id="chart-subtitle">Nombre de services par état</p>
+            </div>
+          </header>
+          <div class="legend" id="chart-legend"></div>
+          <div class="chart" id="status-chart"></div>
+          <details class="data-view">
+            <summary>Voir les données</summary>
+            <div class="data-view-scroll" id="status-table"></div>
+          </details>
+        </article>
+
+        <article class="card events-card">
+          <header class="card-header">
+            <div>
+              <h3>Événements récents</h3>
+              <p class="muted small">Pannes, rétablissements et actions de récupération</p>
+            </div>
+          </header>
+          <ol class="events" id="events"></ol>
+        </article>
+      </div>
+
+      <article class="card">
+        <header class="card-header card-header-wrap">
+          <div>
+            <h3>Services</h3>
+            <p class="muted small" id="services-count"></p>
+          </div>
+          <div class="filters">
+            <input type="search" id="service-search" placeholder="Nom ou image…" autocomplete="off" aria-label="Rechercher un service">
+            <div class="segmented" id="status-filter" role="radiogroup" aria-label="Filtrer par état">
+              <button type="button" role="radio" data-filter="all">Tous <span class="count"></span></button>
+              <button type="button" role="radio" data-filter="critical">En panne <span class="count"></span></button>
+              <button type="button" role="radio" data-filter="ok">Fonctionnels <span class="count"></span></button>
+              <button type="button" role="radio" data-filter="other">Autres <span class="count"></span></button>
+            </div>
+          </div>
+        </header>
+
+        <div class="table-wrap">
+          <table class="services-table">
+            <thead>
+              <tr>
+                <th scope="col">Service</th>
+                <th scope="col">État fonctionnel</th>
+                <th scope="col">Docker</th>
+                <th scope="col">Contrôle</th>
+                <th scope="col" class="num">Échecs</th>
+                <th scope="col">Récupération</th>
+                <th scope="col">Historique</th>
+                <th scope="col" class="num">Dispo.</th>
+              </tr>
+            </thead>
+            <tbody id="services-body"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <div class="grid grid-2">
+        <article class="card">
+          <header class="card-header">
+            <div>
+              <h3>Méthodes de contrôle</h3>
+              <p class="muted small">Comment WebMon vérifie chaque service</p>
+            </div>
+          </header>
+          <div class="meters" id="sources-meters"></div>
+        </article>
+
+        <article class="card">
+          <header class="card-header">
+            <div>
+              <h3>Politiques de récupération</h3>
+              <p class="muted small" id="modes-subtitle">Ce que WebMon a le droit de faire en cas de panne</p>
+            </div>
+          </header>
+          <div class="meters" id="modes-meters"></div>
+        </article>
+      </div>
+
+    </section>
+
+    <!-- ====================================================
+         VUE TACHES (partie historique du projet)
+         ==================================================== -->
+    <section id="view-tasks" class="view hidden">
+      <article class="card tasks-card">
+        <header class="card-header">
+          <div>
+            <h3>Tâches de l'infrastructure</h3>
+            <p class="muted small">Liste de tâches de démonstration stockée dans PostgreSQL</p>
+          </div>
+        </header>
+
+        <form id="form" class="task-form">
+          <div class="input-capsule">
+            <input type="text" id="title" placeholder="Ajouter une nouvelle tâche..." required autocomplete="off">
+            <button type="submit" class="btn-add" aria-label="Ajouter">+</button>
+          </div>
+        </form>
+
+        <div id="empty-state" class="empty-state hidden">
+          <p>Aucune tâche en cours. L'infrastructure est stable !</p>
+        </div>
+
+        <ul id="list" class="task-list"></ul>
+      </article>
+    </section>
+
   </main>
 
-  <script src="app.js?v=3"></script>
+  <div class="tooltip hidden" id="tooltip" role="tooltip"></div>
+
+  <script src="dashboard.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

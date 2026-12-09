@@ -570,6 +570,60 @@ webmon.internal=true
 
 sont filtrés de la liste destinée à l'utilisateur, notamment `webmon-monitor` et `webmon-probe`.
 
+La détection du healthcheck Docker lit aussi le texte `Status` renvoyé par `docker ps` (par exemple `Up 3 minutes (healthy)`), car `docker ps` ne fournit pas de champ `HealthStatus` séparé.
+
+## `GET /api/dashboard`
+
+Route utilisée par le dashboard du frontend.
+
+```bash
+curl "http://localhost/api/dashboard?range=1h"
+```
+
+`range` vaut `1h` (par défaut), `6h` ou `24h`.
+
+La réponse regroupe :
+
+```text
+monitor        fraîcheur des fichiers runtime (webmon-monitor arrêté ?)
+summary        compteurs : ok, critical, starting, unconfigured,
+               pannes confirmées, conteneurs absents, incidents...
+services       une ligne par service : état fonctionnel, état Docker,
+               contrôle utilisé, échecs consécutifs, politique et
+               dernière action de récupération
+history        états agrégés par tranche de temps + disponibilité
+events         journal : pannes, confirmations, rétablissements,
+               redémarrages et reconstructions
+```
+
+L'état de chaque service provient en priorité de `runtime/failure-state.json` (le moteur de pannes), complété par `containers.json`, `functional.json`, `http-functional.json`, `recovery-action-state.json` et `config/recovery-policies.json`.
+
+### Historique
+
+Toutes les 15 secondes, le backend enregistre l'état de chaque service dans PostgreSQL (tables `service_samples` et `service_events`, créées automatiquement).
+
+```text
+échantillons    conservés 24 h   (HISTORY_RETENTION_HOURS)
+événements      conservés 7 jours (EVENT_RETENTION_DAYS)
+intervalle      15 s              (HISTORY_SAMPLE_SECONDS)
+```
+
+Si les fichiers du moniteur ont plus de 60 secondes (`MONITOR_STALE_SECONDS`), aucun échantillon n'est enregistré : un moniteur arrêté laisse un trou dans l'historique au lieu de répéter un état périmé, et le dashboard affiche un avertissement.
+
+La disponibilité est la part des échantillons `ok` parmi les échantillons `ok` + `critical`. Les services sans contrôle ou en démarrage n'entrent pas dans le calcul.
+
+## Métriques Prometheus
+
+`GET /metrics` (déjà collecté par le job `backend` de Prometheus) expose en plus :
+
+```text
+webmon_services{status}                    services par état
+webmon_service_status{name,status}         1 pour l'état courant du service
+webmon_service_consecutive_failures{name}  échecs consécutifs
+webmon_failures_confirmed                  pannes confirmées
+webmon_monitor_data_age_seconds            âge des données du moniteur
+```
+
 ## `GET /api/tasks`
 
 Cette route appartient à la partie historique de l'application WebMon et reste disponible pour la gestion des tâches de démonstration.
@@ -596,7 +650,28 @@ http://webmon-backend:3001/health
 
 ## 12. Frontend
 
-Le frontend WebMon affiche l'état des conteneurs et leurs contrôles fonctionnels.
+Le frontend WebMon est un dashboard de supervision (`http://<hôte>/`).
+
+```text
+Etat global          services en panne, pannes confirmées
+Disponibilité        sur la période choisie (1 h, 6 h, 24 h)
+Indicateurs          surveillés, fonctionnels, en panne, sans contrôle,
+                     pannes et récupérations sur la période
+Santé des services   nombre de services par état dans le temps
+                     (survol ou flèches du clavier pour le détail,
+                     "Voir les données" pour le tableau)
+Evénements récents   pannes, confirmations, rétablissements, actions
+Services             tableau filtrable : état fonctionnel, Docker,
+                     contrôle, échecs, politique, historique, dispo.
+                     Un clic sur une ligne affiche le détail.
+Répartitions         méthodes de contrôle, politiques de récupération
+```
+
+L'ancienne liste de tâches reste disponible dans l'onglet **Tâches** (`/#taches`).
+
+Les liens Grafana, Prometheus et cAdvisor de la barre supérieure pointent vers le même hôte (ports `3000`, `9090`, `8080`).
+
+Grafana fournit aussi le dashboard **WebMon - Services** (`grafana/provisioning/dashboards/webmon-services.json`) construit sur les métriques ci-dessus : services par état, état par service dans le temps, échecs consécutifs et âge des données du moniteur.
 
 Le chemin utilisateur est :
 
@@ -639,6 +714,21 @@ webmon-probe
 
 Les composants `monitor` et `probe` sont des composants internes de WebMon.
 
+### Option : centralisation des logs avec ELK
+
+Un profil Docker Compose `elk` ajoute Elasticsearch, Logstash, Filebeat et Kibana.
+Il collecte les logs de tous les conteneurs WebMon et installe automatiquement
+le dashboard Kibana « WebMon - Logs (ELK) ».
+
+```bash
+make elk-start   # stack + ELK, Kibana sur le port 5601
+make elk-demo    # scénarios de test : trafic, 404, panne PostgreSQL
+make elk-check   # validation de bout en bout
+```
+
+Sans le profil, `make start` démarre la stack habituelle sans ELK.
+Architecture, champs, panneaux et dépannage : [docs/ELK.md](docs/ELK.md).
+
 ---
 
 ## 14. Ports principaux
@@ -652,6 +742,7 @@ Les composants `monitor` et `probe` sont des composants internes de WebMon.
 | Prometheus | `9090` |
 | Node Exporter | `9100` |
 | PostgreSQL Exporter | `9187` |
+| Kibana (profil `elk`) | `5601` |
 
 PostgreSQL et le backend peuvent rester accessibles uniquement à l'intérieur du réseau Docker selon la configuration.
 
@@ -1001,6 +1092,18 @@ recovery/
 └── expected-containers.json
     Inventaire persistant des conteneurs connus.
 
+backend/src/
+├── index.js        Routes HTTP, métriques, échantillonnage
+├── monitoring.js   Lecture et fusion des fichiers runtime
+├── history.js      Historique et événements (PostgreSQL)
+└── db.js           Connexion PostgreSQL, tâches
+
+frontend/
+├── index.html
+├── dashboard.js    Dashboard de supervision
+├── app.js          Navigation, onglet Tâches
+└── style.css
+
 scripts/
 ├── discover-containers.sh
 ├── check-workers.sh
@@ -1012,7 +1115,17 @@ scripts/
 ├── execute-recovery-actions.sh
 ├── validate-recovery-manifest.sh
 ├── reconstruct-container.sh
-└── render-recovery-dry-run.sh
+├── render-recovery-dry-run.sh
+├── elk-demo.sh     Scénarios de démo ELK
+└── elk-check.sh    Validation de la chaîne ELK
+
+elk/                Profil ELK (voir docs/ELK.md)
+├── filebeat/filebeat.yml
+├── logstash/pipeline/webmon.conf
+├── logstash/templates/webmon-logs.json
+└── kibana/
+    ├── webmon-logs.ndjson   Data view, visualisations, dashboard
+    └── setup.sh             Import automatique dans Kibana
 ```
 
 ---

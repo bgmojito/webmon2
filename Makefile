@@ -1,7 +1,8 @@
 HOST_IP := 81.249.188.129
 
 .PHONY: help start stop restart logs ps build clean status \
-        backup restore chaos stress health rebuild
+        backup restore chaos stress health rebuild \
+        elk-start elk-stop elk-logs elk-check elk-demo
 
 # === Aide par défaut ===
 help:
@@ -24,6 +25,12 @@ help:
 	@echo "  make chaos         Tue un conteneur au hasard"
 	@echo "  make stress        Génère 30s de charge CPU"
 	@echo ""
+	@echo "  make elk-start     Démarre la stack + ELK (Kibana sur :5601)"
+	@echo "  make elk-demo      Joue les scénarios de démo (trafic, 404, panne)"
+	@echo "  make elk-check     Valide la chaîne ELK de bout en bout"
+	@echo "  make elk-logs      Logs d'Elasticsearch, Logstash, Filebeat, Kibana"
+	@echo "  make elk-stop      Arrête uniquement les conteneurs ELK"
+	@echo ""
 
 # === Lifecycle ===
 start:
@@ -43,7 +50,7 @@ stop:
 restart: stop start
 
 clean:
-	docker compose down -v
+	docker compose --profile elk down -v
 	@echo "✅ Stack arrêtée et volumes supprimés"
 
 # === Inspection ===
@@ -60,6 +67,7 @@ health:
 	@echo "🔍 Test des endpoints..."
 	@echo -n "  Frontend         : " && (curl -fsS -o /dev/null http://localhost && echo "OK") || echo "FAIL"
 	@echo -n "  Backend API      : " && (curl -fsS -o /dev/null http://localhost/api/tasks && echo "OK") || echo "FAIL"
+	@echo -n "  Dashboard API    : " && (curl -fsS -o /dev/null http://localhost/api/dashboard && echo "OK") || echo "FAIL"
 	@echo -n "  Grafana          : " && (curl -fsS -o /dev/null http://localhost:3000/api/health && echo "OK") || echo "FAIL"
 	@echo -n "  Prometheus       : " && (curl -fsS -o /dev/null http://localhost:9090/-/healthy && echo "OK") || echo "FAIL"
 	@echo -n "  Loki             : " && (curl -fsS -o /dev/null http://localhost:3100/ready && echo "OK") || echo "FAIL"
@@ -87,3 +95,26 @@ stress:
 	@echo "🔥 Génération de charge CPU pendant 30s..."
 	docker run --rm -d --name webmon-stress --network webmon_webmon polinux/stress stress --cpu 2 --timeout 30s
 	@echo "Observez Grafana : http://$(HOST_IP):3000"
+# === ELK (profil optionnel, voir docs/ELK.md) ===
+ELK_SERVICES := elasticsearch logstash filebeat kibana kibana-setup
+
+elk-start:
+	docker compose --profile elk up -d --build
+	@echo ""
+	@echo "✅ Stack + ELK démarrées (Kibana met 1 à 2 min à être prêt)"
+	@echo ""
+	@echo "🔎 Kibana       : http://$(HOST_IP):5601"
+	@echo "   Dashboard    : Analytics > Dashboards > WebMon - Logs (ELK)"
+	@echo ""
+
+elk-stop:
+	docker compose --profile elk stop $(ELK_SERVICES)
+
+elk-logs:
+	docker compose --profile elk logs -f --tail=100 $(ELK_SERVICES)
+
+elk-check:
+	@sh scripts/elk-check.sh
+
+elk-demo:
+	@sh scripts/elk-demo.sh

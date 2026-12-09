@@ -1,8 +1,9 @@
-const fs = require('fs/promises');
 const express = require('express');
 const cors = require('cors');
 const client = require('prom-client');
-const { initDb, getTasks, createTask, updateTask, deleteTask } = require('./db');
+const { pool, initDb, getTasks, createTask, updateTask, deleteTask } = require('./db');
+const { buildContainers, buildSnapshot } = require('./monitoring');
+const { createHistory } = require('./history');
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -33,278 +34,155 @@ app.use((req, res, next) => {
 });
 
 // === Docker containers discovery ===
-
-// Emplacement du fichier généré par webmon-monitor.
-// La variable d'environnement permet de changer ce chemin
-// sans modifier le code.
-const CONTAINERS_FILE =
-  process.env.CONTAINERS_FILE || '/runtime/containers.json';
-
-// Fichier contenant les résultats des contrôles fonctionnels.
-const FUNCTIONAL_FILE =
-  process.env.FUNCTIONAL_FILE || '/runtime/functional.json';
-
-
-// Fichier contenant les contrôles HTTP détectés automatiquement.
-const HTTP_FUNCTIONAL_FILE =
-  process.env.HTTP_FUNCTIONAL_FILE || '/runtime/http-functional.json';
+//
+// La lecture et la fusion des fichiers produits par
+// webmon-monitor sont regroupées dans monitoring.js.
 
 app.get('/api/containers', async (req, res) => {
   try {
-
-    // ========================================================
-    // 1. Lecture des conteneurs Docker découverts
-    // ========================================================
-
-    const containersData =
-      await fs.readFile(CONTAINERS_FILE, 'utf8');
-
-    const containers =
-      JSON.parse(containersData);
-
-
-    // ========================================================
-    // Masquer les conteneurs internes de WebMon
-    // ========================================================
-    //
-    // Les composants techniques portant le label :
-    //
-    // webmon.internal=true
-    //
-    // restent visibles par webmon-monitor et Docker,
-    // mais ne sont pas envoyés au dashboard utilisateur.
-    // ========================================================
-
-    const visibleContainers = containers.filter(container => {
-
-      const labels = String(container.Labels || '')
-        .split(',')
-        .map(label => label.trim());
-
-      return !labels.includes('webmon.internal=true');
-    });
-
-
-    // ========================================================
-    // 2. Contrôles fonctionnels WebMon personnalisés
-    // ========================================================
-    //
-    // Exemple actuel :
-    // worker-a / worker-b avec heartbeat.
-    // ========================================================
-
-    let functionalStates = [];
-
-    try {
-
-      const functionalData =
-        await fs.readFile(FUNCTIONAL_FILE, 'utf8');
-
-      functionalStates =
-        JSON.parse(functionalData);
-
-    } catch (e) {
-
-      console.warn(
-        'functional.json unavailable - continuing without custom checks'
-      );
-    }
-
-
-    // ========================================================
-    // 3. Contrôles HTTP automatiques
-    // ========================================================
-    //
-    // Exemple :
-    // site-apache -> http://host.docker.internal:8081/
-    // ========================================================
-
-    let httpStates = [];
-
-    try {
-
-      const httpData =
-        await fs.readFile(HTTP_FUNCTIONAL_FILE, 'utf8');
-
-      httpStates =
-        JSON.parse(httpData);
-
-    } catch (e) {
-
-      console.warn(
-        'http-functional.json unavailable - continuing without HTTP checks'
-      );
-    }
-
-
-    // ========================================================
-    // 4. Indexation par nom de conteneur
-    // ========================================================
-
-    const functionalByName = new Map();
-
-    for (const item of functionalStates) {
-      functionalByName.set(item.name, item);
-    }
-
-
-    const httpByName = new Map();
-
-    for (const item of httpStates) {
-      httpByName.set(item.name, item);
-    }
-
-
-    // ========================================================
-    // 5. Fusion des informations
-    // ========================================================
-
-    const result = visibleContainers.map(container => {
-
-      const name = container.Names;
-
-      const customFunctional =
-        functionalByName.get(name);
-
-      const httpFunctional =
-        httpByName.get(name);
-
-
-      // ======================================================
-      // PRIORITE 1
-      // Contrôle WebMon personnalisé
-      // ======================================================
-
-      if (customFunctional) {
-
-        return {
-          ...container,
-
-          webmon: {
-            configured: true,
-
-            source: 'webmon',
-
-            running:
-              customFunctional.running === 1,
-
-            functional:
-              customFunctional.functional === 1,
-
-            heartbeat_age:
-              customFunctional.heartbeat_age,
-
-            max_age:
-              customFunctional.max_age
-          }
-        };
-      }
-
-
-      // ======================================================
-      // PRIORITE 2
-      // Healthcheck Docker natif
-      // ======================================================
-
-      const healthStatus =
-        (container.HealthStatus || '').toLowerCase();
-
-
-      if (
-        healthStatus === 'healthy' ||
-        healthStatus === 'unhealthy' ||
-        healthStatus === 'starting'
-      ) {
-
-        return {
-          ...container,
-
-          webmon: {
-            configured: true,
-
-            source: 'docker-healthcheck',
-
-            health_status:
-              healthStatus,
-
-            functional:
-              healthStatus === 'healthy'
-          }
-        };
-      }
-
-
-      // ======================================================
-      // PRIORITE 3
-      // Contrôle HTTP automatique WebMon
-      // ======================================================
-
-      if (httpFunctional) {
-
-        return {
-          ...container,
-
-          webmon: {
-            configured: true,
-
-            source: 'auto-http',
-
-            running:
-              httpFunctional.running === 1,
-
-            functional:
-              httpFunctional.functional === 1,
-
-            mode:
-              httpFunctional.mode,
-
-            port:
-              httpFunctional.port,
-
-            url:
-              httpFunctional.url,
-
-            status_code:
-              httpFunctional.status_code
-          }
-        };
-      }
-
-
-      // ======================================================
-      // PRIORITE 4
-      // Aucun contrôle fonctionnel trouvé
-      // ======================================================
-
-      return {
-        ...container,
-
-        webmon: {
-          configured: false,
-          source: null
-        }
-      };
-    });
-
-
-    // ========================================================
-    // 6. Réponse au frontend
-    // ========================================================
-
-    res.json(result);
-
+    res.json(await buildContainers());
   } catch (e) {
-
-    console.error(
-      'GET /api/containers failed',
-      e
-    );
-
-    res.status(500).json({
-      error: 'containers discovery unavailable'
-    });
+    console.error('GET /api/containers failed', e);
+    res.status(500).json({ error: 'containers discovery unavailable' });
   }
 });
+
+
+// === Dashboard ===
+
+const history = createHistory(pool);
+let historyReady = false;
+
+const RANGES = { '1h': 3600, '6h': 6 * 3600, '24h': 24 * 3600 };
+const EVENTS_LIMIT = 50;
+
+app.get('/api/dashboard', async (req, res) => {
+  const rangeKey = RANGES[req.query.range] ? req.query.range : '1h';
+  const rangeSeconds = RANGES[rangeKey];
+
+  try {
+    const snapshot = await buildSnapshot();
+
+    let historyData = null;
+    let events = [];
+    let eventCounts = {};
+
+    // L'historique est un plus : s'il est indisponible,
+    // le dashboard affiche quand même l'état courant.
+    if (historyReady) {
+      try {
+        [historyData, events, eventCounts] = await Promise.all([
+          history.query(rangeSeconds),
+          history.events(EVENTS_LIMIT),
+          history.eventCounts(rangeSeconds)
+        ]);
+      } catch (e) {
+        console.error('dashboard history unavailable', e.message);
+      }
+    }
+
+    res.json({
+      ...snapshot,
+      range: rangeKey,
+      history: historyData,
+      events,
+      event_counts: eventCounts
+    });
+
+  } catch (e) {
+    console.error('GET /api/dashboard failed', e);
+    res.status(500).json({ error: 'dashboard unavailable' });
+  }
+});
+
+
+// === Métriques WebMon pour Prometheus / Grafana ===
+
+const servicesGauge = new client.Gauge({
+  name: 'webmon_services',
+  help: 'Nombre de services WebMon par statut fonctionnel',
+  labelNames: ['status'],
+  registers: [register]
+});
+
+const serviceStatusGauge = new client.Gauge({
+  name: 'webmon_service_status',
+  help: 'Statut fonctionnel courant de chaque service (1 = statut actuel)',
+  labelNames: ['name', 'status'],
+  registers: [register]
+});
+
+const serviceFailuresGauge = new client.Gauge({
+  name: 'webmon_service_consecutive_failures',
+  help: 'Echecs consecutifs observes par le moteur WebMon',
+  labelNames: ['name'],
+  registers: [register]
+});
+
+const confirmedGauge = new client.Gauge({
+  name: 'webmon_failures_confirmed',
+  help: 'Nombre de pannes confirmees',
+  registers: [register]
+});
+
+const monitorAgeGauge = new client.Gauge({
+  name: 'webmon_monitor_data_age_seconds',
+  help: 'Age des donnees produites par webmon-monitor',
+  registers: [register]
+});
+
+function updateMetrics(snapshot) {
+  servicesGauge.reset();
+  serviceStatusGauge.reset();
+  serviceFailuresGauge.reset();
+
+  for (const status of ['ok', 'critical', 'starting', 'unconfigured']) {
+    servicesGauge.set({ status }, snapshot.summary[status]);
+  }
+
+  for (const service of snapshot.services) {
+    serviceStatusGauge.set({ name: service.name, status: service.status }, 1);
+    serviceFailuresGauge.set({ name: service.name }, service.failure.consecutive);
+  }
+
+  confirmedGauge.set(snapshot.summary.confirmed);
+
+  if (snapshot.monitor.age_seconds !== null) {
+    monitorAgeGauge.set(snapshot.monitor.age_seconds);
+  }
+}
+
+
+// === Echantillonnage périodique ===
+
+const SAMPLE_INTERVAL_MS =
+  Number(process.env.HISTORY_SAMPLE_SECONDS || 15) * 1000;
+
+let lastPrune = 0;
+
+async function sample() {
+  try {
+    const snapshot = await buildSnapshot();
+
+    updateMetrics(snapshot);
+
+    // Un moniteur arrêté ne doit pas remplir l'historique
+    // avec un état périmé.
+    if (!historyReady || snapshot.monitor.stale) {
+      return;
+    }
+
+    await history.record(snapshot);
+
+    if (Date.now() - lastPrune > 3600 * 1000) {
+      lastPrune = Date.now();
+      await history.prune();
+    }
+
+  } catch (e) {
+    console.error('dashboard sampling failed', e.message);
+  }
+}
 
 
 // === Routes ===
@@ -351,7 +229,17 @@ app.delete('/api/tasks/:id', async (req, res) => {
   }
 });
 const PORT = process.env.PORT || 3001;
-initDb().then(() => {
+initDb().then(async () => {
+  try {
+    await history.init();
+    historyReady = true;
+  } catch (e) {
+    console.error('dashboard history disabled', e.message);
+  }
+
+  sample();
+  setInterval(sample, SAMPLE_INTERVAL_MS);
+
   app.listen(PORT, () => console.log(`Backend listening on ${PORT}`));
 }).catch(err => {
   console.error('DB init failed', err);

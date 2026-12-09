@@ -183,6 +183,36 @@ Au prochain démarrage, `kibana-setup` réimporte ce fichier en écrasant les ob
 docker compose --profile elk up kibana-setup
 ```
 
+### Dashboard pour l'ELK du groupe (Flask et VM)
+
+`elk/kibana/groupe-flask-vms.ndjson` est un second dashboard, « Projet ELK - Application Flask et VMs ».
+Il est fait pour l'ELK du groupe, qui reçoit les index `flask-logs-*`, `all-vms-logs-*` et `vm2-logs-*`.
+
+Dans ces index, Logstash stocke chaque log brut dans le champ `message`. Les champs utiles sont donc
+extraits au moment de la lecture, par des *runtime fields* définis dans les deux data views du fichier.
+Ces champs sont `level`, `status`, `method`, `path`, `client_ip`, `response_time`, `vm`, `program` et `log_file`.
+
+Ce fonctionnement a deux conséquences :
+
+- il n'y a rien à modifier dans Logstash et rien à réindexer : les logs déjà stockés en profitent aussi ;
+- le niveau tient compte du code HTTP : une 404 passe en WARNING, une 5xx en ERROR,
+  même si l'application l'a journalisée en INFO.
+
+Pour l'installer, ouvrez **Stack Management → Saved objects → Import**, choisissez `groupe-flask-vms.ndjson`
+et cochez *Automatically overwrite conflicts*.
+
+Le fichier est produit par `elk/kibana/generateurs/groupe_flask_vms.py`. Pour le régénérer :
+
+```bash
+python3 elk/kibana/generateurs/groupe_flask_vms.py elk/kibana/groupe-flask-vms.ndjson
+```
+
+À terme, la bonne pratique est de découper les logs dans Logstash plutôt que dans Kibana. Il faut alors :
+
+1. ajouter un filtre `json` sur `[flask_event][message]` dans le pipeline du groupe ;
+2. définir un mapping typé pour les nouveaux champs ;
+3. supprimer les runtime fields devenus inutiles.
+
 ---
 
 ## 6. Scénarios de test

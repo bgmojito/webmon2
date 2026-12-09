@@ -714,6 +714,21 @@ webmon-probe
 
 Les composants `monitor` et `probe` sont des composants internes de WebMon.
 
+### Option : centralisation des logs avec ELK
+
+Un profil Docker Compose `elk` ajoute Elasticsearch, Logstash, Filebeat et Kibana.
+Il collecte les logs de tous les conteneurs WebMon et installe automatiquement
+le dashboard Kibana « WebMon - Logs (ELK) ».
+
+```bash
+make elk-start   # stack + ELK, Kibana sur le port 5601
+make elk-demo    # scénarios de test : trafic, 404, panne PostgreSQL
+make elk-check   # validation de bout en bout
+```
+
+Sans le profil, `make start` démarre la stack habituelle sans ELK.
+Architecture, champs, panneaux et dépannage : [docs/ELK.md](docs/ELK.md).
+
 ---
 
 ## 14. Ports principaux
@@ -727,6 +742,7 @@ Les composants `monitor` et `probe` sont des composants internes de WebMon.
 | Prometheus | `9090` |
 | Node Exporter | `9100` |
 | PostgreSQL Exporter | `9187` |
+| Kibana (profil `elk`) | `5601` |
 
 PostgreSQL et le backend peuvent rester accessibles uniquement à l'intérieur du réseau Docker selon la configuration.
 
@@ -1099,7 +1115,17 @@ scripts/
 ├── execute-recovery-actions.sh
 ├── validate-recovery-manifest.sh
 ├── reconstruct-container.sh
-└── render-recovery-dry-run.sh
+├── render-recovery-dry-run.sh
+├── elk-demo.sh     Scénarios de démo ELK
+└── elk-check.sh    Validation de la chaîne ELK
+
+elk/                Profil ELK (voir docs/ELK.md)
+├── filebeat/filebeat.yml
+├── logstash/pipeline/webmon.conf
+├── logstash/templates/webmon-logs.json
+└── kibana/
+    ├── webmon-logs.ndjson   Data view, visualisations, dashboard
+    └── setup.sh             Import automatique dans Kibana
 ```
 
 ---

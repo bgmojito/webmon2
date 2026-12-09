@@ -1,0 +1,30 @@
+{
+  "index_patterns": ["webmon-logs-*"],
+  "priority": 200,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "@timestamp":      { "type": "date" },
+        "message":         { "type": "text" },
+        "service_name":    { "type": "keyword" },
+        "event_type":      { "type": "keyword" },
+        "level":           { "type": "keyword" },
+        "stream":          { "type": "keyword" },
+        "client_ip":       { "type": "ip", "ignore_malformed": true },
+        "method":          { "type": "keyword" },
+        "path":            { "type": "keyword" },
+        "status":          { "type": "integer", "ignore_malformed": true },
+        "response_time":   { "type": "float", "ignore_malformed": true },
+        "bytes":           { "type": "long", "ignore_malformed": true },
+        "http_user_agent": { "type": "keyword", "ignore_above": 512 },
+        "recovery_action": { "type": "keyword" },
+        "recovery_result": { "type": "keyword" },
+        "recovery_target": { "type": "keyword" }
+      }
+    }
+  }
+}

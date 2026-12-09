@@ -1,0 +1,51 @@
+# ============================================================
+# WebMon - Filebeat (collecte des logs)
+# ============================================================
+#
+# Filebeat lit les fichiers de logs de TOUS les conteneurs
+# Docker de la machine et les envoie à Logstash.
+#
+# Docker écrit la sortie de chaque conteneur dans :
+#   /var/lib/docker/containers/<id>/<id>-json.log
+#
+# add_docker_metadata ajoute le nom du conteneur, son image
+# et ses labels à chaque ligne de log.
+# ============================================================
+
+filebeat.inputs:
+  - type: filestream
+    id: docker-containers
+    paths:
+      - /var/lib/docker/containers/*/*.log
+    parsers:
+      # Décode le format JSON de Docker :
+      # {"log":"...","stream":"stdout","time":"..."}
+      - container:
+          stream: all
+          format: docker
+
+processors:
+  - add_docker_metadata:
+      host: "unix:///var/run/docker.sock"
+
+  # Les logs de la chaîne ELK elle-même ne sont pas collectés :
+  # ils n'intéressent pas la démonstration et créeraient
+  # une boucle (Logstash qui logue ce qu'il envoie...).
+  - drop_event:
+      when:
+        or:
+          - equals:
+              container.name: "webmon-elasticsearch"
+          - equals:
+              container.name: "webmon-logstash"
+          - equals:
+              container.name: "webmon-kibana"
+          - equals:
+              container.name: "webmon-kibana-setup"
+          - equals:
+              container.name: "webmon-filebeat"
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+logging.level: warning
